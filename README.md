@@ -152,6 +152,7 @@ On Linux: `--prefix`, `--bin-dir`, `--dsh-home`, `--dry-run`, `--uninstall`.
 | `session_id` | Continue a previous dsh session (same `cwd` required) |
 | `permission_mode` | Permission preset name configured in the headless profile |
 | `approval_policy` | `ask` (profile default) or `never` for unattended runs |
+| `reasoning_effort` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; this task only |
 | `add_dirs` | Extra directories dsh may access |
 | `wait_sec` | Blocking window, 0–600, default 25 |
 | `timeout_sec` | Hard kill, 10–21600, default 3600 |
@@ -175,6 +176,43 @@ nobody in a headless session to answer a prompt. Without it the profile policy
 (`ask`) applies and the task can block waiting for an approval that will never
 come. `permission_mode` selects a preset from the headless profile.
 
+## Reasoning effort
+
+`reasoning_effort` changes how hard the Linux-side model thinks for one task,
+without editing the profile. The bridge writes a temporary overlay and starts
+dsh with `--patch`:
+
+```yaml
+- id: agent-default-model
+  config:
+    provider: <from the profile>
+    model: <from the profile>
+    reasoningEffort: high
+```
+
+A patch entry replaces the whole entry, so the overlay must repeat provider
+and model. The bridge reads both once from
+`dsh --profile headless --dump-config`; set `DSH_HANDS_PROVIDER` and
+`DSH_HANDS_MODEL` to skip the lookup.
+
+The model has to declare the level in the headless profile, otherwise dsh
+rejects the run with `UNSUPPORTED_REASONING_EFFORT`:
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      pmux:
+        models:
+          opencode/deepseek-v4.1-flash-free:
+            reasoningEfforts: { off: null, low: low, medium: medium, high: high, xhigh: xhigh, max: max }
+```
+
+The effort is per run, so a resumed `session_id` can use a different level
+than the original turn. The overlay is deleted on exit, failure and
+cancellation alike. Whether the provider actually thinks longer is its own
+business: an OpenAI-compatible endpoint may accept `reasoning_effort` and
+ignore it.
 ## Verify without Codex
 
 ```bash

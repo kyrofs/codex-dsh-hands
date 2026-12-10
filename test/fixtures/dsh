@@ -21,9 +21,17 @@ const positional = argv[argv.length - 1];
 // `-` means "read the task from stdin", same contract as the real CLI.
 const prompt = positional === "-" ? require("node:fs").readFileSync(0, "utf8").trim() : positional;
 
-const answer = flag("--session-id")
-  ? `DSH_RESUMED:${sessionId}:${prompt}`
-  : `FAKE_DSH_ANSWER(${prompt})`;
+// The bridge passes a per-run overlay for reasoning effort; echo both argv and
+// the overlay body so the protocol test can assert on them.
+const patchIndex = argv.indexOf("--patch");
+const patchBody =
+  patchIndex >= 0 ? require("node:fs").readFileSync(argv[patchIndex + 1], "utf8").replace(/\n/g, "|") : "";
+
+const answer = prompt.includes("__args__")
+  ? `ARGS:${argv.join(" ")}|PATCH:${patchBody}`
+  : flag("--session-id")
+    ? `DSH_RESUMED:${sessionId}:${prompt}`
+    : `FAKE_DSH_ANSWER(${prompt})`;
 
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\n");
 

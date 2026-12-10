@@ -13,7 +13,13 @@ const fixtures = path.join(here, "fixtures");
 
 const server = spawn(process.execPath, [path.join(repo, "bridge", "server.mjs")], {
   cwd: repo,
-  env: { ...process.env, PATH: `${fixtures}${path.delimiter}${process.env.PATH}` },
+  env: {
+    ...process.env,
+    PATH: `${fixtures}${path.delimiter}${process.env.PATH}`,
+    // Keep the selection lookup offline in tests; the real bridge reads the profile dump.
+    DSH_HANDS_PROVIDER: "fake-provider",
+    DSH_HANDS_MODEL: "fake-model",
+  },
   stdio: ["pipe", "pipe", "pipe"],
   detached: false,
 });
@@ -92,6 +98,31 @@ try {
   check("task.answer", task.answer === "FAKE_DSH_ANSWER(hello) [mode=default approval=never]", task.answer);
   check("task.session", task.session_id === "fake-session-1", task.session_id);
   check("task.tool_calls", task.tool_calls === 1, task.tool_calls);
+
+  const effort = payload(
+    await request("tools/call", {
+      name: "dsh_task",
+      arguments: { prompt: "__args__", cwd: "/tmp", reasoning_effort: "high", wait_sec: 10 },
+    }),
+  );
+  check("effort.patch.flag", /--patch \S+/.test(effort.answer ?? ""), effort.answer);
+  check("effort.reported", effort.reasoning_effort === "high", effort.reasoning_effort);
+  check("effort.patch.provider", /provider: fake-provider/.test(effort.answer ?? ""), effort.answer);
+  check("effort.patch.model", /model: fake-model/.test(effort.answer ?? ""), effort.answer);
+  check("effort.patch.level", /reasoningEffort: high/.test(effort.answer ?? ""), effort.answer);
+
+  let invalidEffort = null;
+  try {
+    payload(
+      await request("tools/call", {
+        name: "dsh_task",
+        arguments: { prompt: "x", cwd: "/tmp", reasoning_effort: "insane" },
+      }),
+    );
+  } catch (error) {
+    invalidEffort = error.message;
+  }
+  check("effort.invalid", /reasoning_effort must be one of/.test(invalidEffort ?? ""), invalidEffort);
 
   const resumed = payload(
     await request("tools/call", {

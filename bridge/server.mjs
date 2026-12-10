@@ -6,6 +6,8 @@
 // Tools: dsh_probe, dsh_task, dsh_job, dsh_cancel.
 
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { JobRunner, serve } from "./core.mjs";
@@ -14,6 +16,8 @@ const NAME = "codex-dsh-hands";
 const VERSION = "0.1.0";
 const MAX_MESSAGE = 200_000;
 const APPROVAL_POLICIES = ["ask", "never"];
+// Levels declared per model in the headless profile's llm-pi-ai route.
+const REASONING_EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const runner = new JobRunner();
 
@@ -38,9 +42,12 @@ function probe() {
   };
 }
 
-function buildArgs({ sessionId, permissionMode, approvalPolicy, addDirs }) {
+function buildArgs({ sessionId, permissionMode, approvalPolicy, addDirs, patchPath }) {
   // dsh headless has no --cwd: the working directory is the spawn cwd.
-  const args = ["--profile", "headless", "--json"];
+  const args = ["--profile", "headless"];
+  // --patch is a launcher flag, so it must precede the app arguments.
+  if (patchPath) args.push("--patch", patchPath);
+  args.push("--json");
   if (sessionId) args.push("--session-id", sessionId);
   if (permissionMode) args.push("--permission-mode", permissionMode);
   if (approvalPolicy) args.push("--approval-policy", approvalPolicy);
@@ -48,6 +55,57 @@ function buildArgs({ sessionId, permissionMode, approvalPolicy, addDirs }) {
   // `-` reads the task from stdin: keeps user text out of argv on every OS.
   args.push("-");
   return args;
+}
+
+// The task-level effort has to travel as a patch overlay, and an id-targeted
+// patch replaces the entry's whole config — so the overlay must repeat the
+// provider and model the profile already selects.
+let cachedSelection;
+function defaultSelection() {
+  const provider = process.env.DSH_HANDS_PROVIDER;
+  const model = process.env.DSH_HANDS_MODEL;
+  if (provider && model) return { provider, model };
+  if (cachedSelection) return cachedSelection;
+  const dump = spawnSync("dsh", ["--profile", "headless", "--dump-config"], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  if (dump.error || dump.status !== 0) {
+    const detail = dump.error?.message ?? `exit ${dump.status}`;
+    throw new Error(`cannot read the headless profile to resolve the default model: ${detail}`);
+  }
+  const lines = String(dump.stdout ?? "").split("\n");
+  const start = lines.findIndex((line) => line.trim() === "- id: agent-default-model");
+  if (start < 0) throw new Error("headless profile has no agent-default-model entry");
+  const block = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^- id: /.test(lines[i])) break;
+    block.push(lines[i]);
+  }
+  const read = (key) =>
+    block.map((line) => line.match(new RegExp(`^\\s+${key}:\\s*(\\S+)\\s*$`))).find(Boolean)?.[1];
+  const resolved = { provider: read("provider"), model: read("model") };
+  if (!resolved.provider || !resolved.model) {
+    throw new Error("agent-default-model entry does not name a provider and model");
+  }
+  cachedSelection = resolved;
+  return resolved;
+}
+
+function writeEffortPatch(effort) {
+  const { provider, model } = defaultSelection();
+  const file = path.join(os.tmpdir(), `dsh-codex-hands-${process.pid}-${Date.now()}.yml`);
+  const body = [
+    "# Generated per run by codex-dsh-hands: selects the reasoning effort without touching the profile.",
+    "- id: agent-default-model",
+    "  config:",
+    `    provider: ${provider}`,
+    `    model: ${model}`,
+    `    reasoningEffort: ${effort}`,
+    "",
+  ].join("\n");
+  fs.writeFileSync(file, body, { mode: 0o600 });
+  return file;
 }
 
 function normalizeReason(reason) {
@@ -124,24 +182,40 @@ async function dshTask(args) {
     throw new Error(`approval_policy must be one of ${APPROVAL_POLICIES.join(", ")}`);
   }
   const addDirs = Array.isArray(args.add_dirs) ? args.add_dirs.map(String) : [];
+  const effort = args.reasoning_effort ? String(args.reasoning_effort) : null;
+  if (effort && !REASONING_EFFORTS.includes(effort)) {
+    throw new Error(`reasoning_effort must be one of ${REASONING_EFFORTS.join(", ")}`);
+  }
+  const patchPath = effort ? writeEffortPatch(effort) : null;
 
   const argv = buildArgs({
     sessionId: args.session_id ? String(args.session_id) : null,
     permissionMode: args.permission_mode ? String(args.permission_mode) : null,
     approvalPolicy,
     addDirs,
+    patchPath,
   });
 
-  const job = runner.start({
-    label: args.session_id ? `dsh headless --session-id ${args.session_id}` : "dsh headless",
-    cmd: "dsh",
-    args: argv,
-    cwd,
-    stdin: prompt,
-    timeoutMs: seconds(args.timeout_sec, 3600) * 1000,
-    onLine: dshOnLine,
-    onExit: dshOnExit,
-  });
+  let job;
+  try {
+    job = runner.start({
+      label: args.session_id ? `dsh headless --session-id ${args.session_id}` : "dsh headless",
+      cmd: "dsh",
+      args: argv,
+      cwd,
+      stdin: prompt,
+      timeoutMs: seconds(args.timeout_sec, 3600) * 1000,
+      onLine: dshOnLine,
+      onExit: (finished) => {
+        dshOnExit(finished);
+        if (patchPath) fs.rm(patchPath, { force: true }, () => {});
+      },
+    });
+  } catch (error) {
+    if (patchPath) fs.rm(patchPath, { force: true }, () => {});
+    throw error;
+  }
+  if (effort) job.result.reasoning_effort = effort;
   await runner.wait(job, seconds(args.wait_sec, 25) * 1000);
   return runner.snapshot(job);
 }
@@ -182,6 +256,11 @@ const tools = [
         session_id: { type: "string", description: "session_id from a previous dsh_task to continue." },
         permission_mode: { type: "string", description: "dsh permission preset name as configured in the headless profile." },
         approval_policy: { type: "string", enum: APPROVAL_POLICIES, description: "ask (default profile policy) or never for unattended runs." },
+        reasoning_effort: {
+          type: "string",
+          enum: REASONING_EFFORTS,
+          description: "Reasoning effort for this task only, declared per model in the headless profile. Omit to use the profile default.",
+        },
         add_dirs: { type: "array", items: { type: "string" }, description: "Extra directories dsh may access." },
         wait_sec: { type: "integer", minimum: 0, maximum: 600, description: "How long to block before returning state=running. Default 25." },
         timeout_sec: { type: "integer", minimum: 10, maximum: 21600, description: "Hard kill after this many seconds. Default 3600." },
