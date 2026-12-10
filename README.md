@@ -98,6 +98,9 @@ Windows (orchestrator):
 
 The script prints the wrapper path and the command for Windows. It puts the
 bridge in `~/.local/lib/codex-dsh-hands` and a launcher in `~/.local/bin`.
+The launcher embeds the absolute `node` path, the directory that holds `dsh`
+and the `DSH_HOME` that was set during installation, because sshd hands
+non-interactive sessions a minimal environment.
 
 ```powershell
 # 2. Windows: generate a key, authorise it on Linux, register the MCP server
@@ -115,7 +118,7 @@ The installer writes a managed block into `config.toml`:
 [mcp_servers.dsh-hands]
 command = "ssh"
 args = ["-i", "...id_ed25519_codex-dsh", "-o", "BatchMode=yes", ...,
-        "kyro@192.168.1.10", "node", "/home/kyro/.local/bin/codex-dsh-hands"]
+        "kyro@192.168.1.10", "/home/kyro/.local/bin/codex-dsh-hands"]
 startup_timeout_sec = 60.0
 tool_timeout_sec = 3600.0
 # <<< codex-dsh-hands:managed <<<
@@ -126,7 +129,10 @@ as `mcp__dsh-hands__dsh_probe`, `dsh_task`, `dsh_job`, `dsh_cancel`.
 
 Useful flags: `-Port 2222`, `-KeyPath C:\Users\me\.ssh\my_key`,
 `-RemoteBin /usr/local/bin/codex-dsh-hands`, `-NoKeyCopy`, `-SkipCheck`.
-On Linux: `--prefix`, `--bin-dir`, `--dry-run`, `--uninstall`.
+`-RemoteBin` takes the installed wrapper (default) and sshd executes it
+directly; if it ends in `.js`/`.mjs` the installer prefixes `node`, because a
+module has no shebang.
+On Linux: `--prefix`, `--bin-dir`, `--dsh-home`, `--dry-run`, `--uninstall`.
 
 ## Tools
 
@@ -180,11 +186,25 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 From Windows the same check runs over SSH:
 `ssh -i <key> <user>@<host> node <remote>/server.mjs --selftest`.
 
+## Environment
+
+The Linux wrapper sources an optional shell file before starting Node, so the
+bridge and every `dsh` run it spawns inherit extra variables:
+
+```sh
+# ~/.config/codex-dsh-hands/env
+export MY_PROXY_API_KEY=dummy   # example: any OpenAI-compatible endpoint key
+```
+
+Use it for provider keys that the headless profile resolves through an
+environment variable (`apiKeyEnv` in the profile patch). Keep it `chmod 600`.
+
 ## Troubleshooting
 
 - `dsh error: ... MISSING_CREDENTIAL` — the headless profile has no model
   provider configured. Not a bridge problem: fix
-  `dsh --profile headless "say OK"` first.
+  `dsh --profile headless "say OK"` first; if the profile reads a key from the
+  environment, put it in `~/.config/codex-dsh-hands/env` (see Environment).
 - `Permission denied (publickey)` — the key is not in `authorized_keys`, or sshd
   has `PubkeyAuthentication no`.
 - Codex does not see the server — the GUI may use a different `CODEX_HOME`;

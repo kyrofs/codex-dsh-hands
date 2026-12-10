@@ -81,6 +81,13 @@ function Set-CodexConfig {
   $end = "# <<< codex-dsh-hands:managed <<<"
 
   $escapedKey = $KeyPath -replace '\\', '\\'
+  # The Linux wrapper is a shell script; sshd must execute it directly. A raw
+  # .mjs path needs node in front because it has no shebang.
+  $remoteBin = if ($Bin -match '\.(mjs|js)$') {
+    '  "node", "' + $Bin + '"'
+  } else {
+    '  "' + $Bin + '"'
+  }
   $block = @(
     $begin
     "[mcp_servers.dsh-hands]"
@@ -93,7 +100,7 @@ function Set-CodexConfig {
     '  "-o", "ServerAliveInterval=30",'
     '  "-p", "' + $Port + '",'
     '  "' + $LinuxUser + '@' + $LinuxHost + '",'
-    '  "node", "' + $Bin + '"'
+    $remoteBin
     "]"
     "startup_timeout_sec = 60.0"
     "tool_timeout_sec = 3600.0"
@@ -154,6 +161,6 @@ Test-CodexConfig -ConfigPath $configPath
 
 Write-Host ""
 Write-Host "Windows side registered."
-Write-Host "Remote command: node $bin"
+Write-Host "Remote command: $bin"
 Write-Host "Make sure the Linux side ran install/linux.sh (wrapper + selftest)."
 Write-Host "Restart the Codex app, then ask it to call mcp__dsh-hands__dsh_probe."
