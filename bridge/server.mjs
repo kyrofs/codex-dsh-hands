@@ -38,14 +38,15 @@ function probe() {
   };
 }
 
-function buildArgs({ prompt, sessionId, permissionMode, approvalPolicy, addDirs }) {
+function buildArgs({ sessionId, permissionMode, approvalPolicy, addDirs }) {
   // dsh headless has no --cwd: the working directory is the spawn cwd.
   const args = ["--profile", "headless", "--json"];
   if (sessionId) args.push("--session-id", sessionId);
   if (permissionMode) args.push("--permission-mode", permissionMode);
   if (approvalPolicy) args.push("--approval-policy", approvalPolicy);
   for (const dir of addDirs) args.push("--add-dir", dir);
-  args.push(prompt);
+  // `-` reads the task from stdin: keeps user text out of argv on every OS.
+  args.push("-");
   return args;
 }
 
@@ -125,7 +126,6 @@ async function dshTask(args) {
   const addDirs = Array.isArray(args.add_dirs) ? args.add_dirs.map(String) : [];
 
   const argv = buildArgs({
-    prompt,
     sessionId: args.session_id ? String(args.session_id) : null,
     permissionMode: args.permission_mode ? String(args.permission_mode) : null,
     approvalPolicy,
@@ -137,6 +137,7 @@ async function dshTask(args) {
     cmd: "dsh",
     args: argv,
     cwd,
+    stdin: prompt,
     timeoutMs: seconds(args.timeout_sec, 3600) * 1000,
     onLine: dshOnLine,
     onExit: dshOnExit,

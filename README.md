@@ -75,7 +75,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 - `bridge/server.mjs` — парсит NDJSON dsh: `session`, `status`, `text`,
   `tool_call`, `final`; `reason` приходит объектом (`{kind:"error",error:{...}}`),
   поэтому ошибка хода превращается в `state:"failed"` и текст `dsh error: ...`
-  даже при exit code 0.
+  даже при exit code 0. Задача уходит в stdin (`dsh headless ... -`), поэтому
+  пользовательский текст не попадает в argv и не ломается на кавычках Windows.
 - `install/linux.sh` — копия в `~/.local/lib/codex-dsh-hands`, обёртка в
   `~/.local/bin`, selftest против локального dsh.
 - `install/windows.ps1` — ключ, копия ключа на Linux, управляемый блок в

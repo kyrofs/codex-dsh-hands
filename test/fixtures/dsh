@@ -17,7 +17,9 @@ const flag = (name) => {
 const sessionId = flag("--session-id") || "fake-session-1";
 const permissionMode = flag("--permission-mode") || "default";
 const approvalPolicy = flag("--approval-policy") || "ask";
-const prompt = argv[argv.length - 1];
+const positional = argv[argv.length - 1];
+// `-` means "read the task from stdin", same contract as the real CLI.
+const prompt = positional === "-" ? require("node:fs").readFileSync(0, "utf8").trim() : positional;
 
 const answer = flag("--session-id")
   ? `DSH_RESUMED:${sessionId}:${prompt}`
