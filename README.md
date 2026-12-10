@@ -1,109 +1,236 @@
 # codex-dsh-hands
 
-Половинка моста: **Codex на Windows — оркестратор, dsh на Linux — руки**.
-Codex получает четыре MCP-инструмента и запускает задачи dsh через
-`dsh --profile headless --json`, продолжая сессии и убивая зависшие прогоны.
+**Let Codex on Windows drive `dsh` on a Linux machine, over SSH.**
+Codex gets four MCP tools and can run `dsh --profile headless` tasks in Linux
+repositories, continue the same dsh session, and kill a stuck run — while you
+keep working in the Codex GUI you already use.
 
 ```
 ┌──────────── Windows ────────────┐        ┌──────────────── Linux ────────────────┐
-│ Codex (GUI/CLI)                 │  ssh   │ sshd                                  │
+│ Codex (GUI / CLI)               │  ssh   │ sshd                                  │
 │  └─ mcp_servers.dsh-hands ──────┼───────▶│  ~/.local/bin/codex-dsh-hands         │
 │                                 │ stdio  │   └─ node server.mjs                  │
 │                                 │◀───────┼────── dsh --profile headless --json    │
 └─────────────────────────────────┘        └───────────────────────────────────────┘
 ```
 
-## Что нужно
+## Why this exists
 
-- Linux: `dsh` на PATH, `ssh`, `node` ≥ 20, рабочий профиль `headless`
-  (проверка: `dsh --profile headless --json "say OK"` — должен быть настроен
-  провайдер модели, иначе придёт `MISSING_CREDENTIAL`).
-- Windows: Windows 10/11, Codex (GUI или CLI) с `config.toml` в
-  `%USERPROFILE%\.codex\`, клиент `ssh.exe`.
+The interesting agent work usually sits on the other side of an OS boundary:
 
-## Установка
+- Your NixOS/Linux box has the shell, containers, systemd units, `nix develop`
+  shells and the repositories that only build there.
+- Your desk has Windows, the Codex GUI, Office, and whatever tooling refuses to
+  run outside it.
+
+Running a second agent on Linux and copy-pasting results back loses context,
+history and approvals. Running Codex inside WSL loses the Windows-side
+environment and still needs a second copy of the repo.
+
+This bridge keeps Codex where you like to work and gives it real Linux hands:
+`dsh` runs headless on the Linux machine, in a real POSIX path, with the real
+NixOS environment, and reports back through MCP. Codex decides, dsh executes.
+
+Typical uses:
+
+- "Run `nix build` in `/home/kyro/Projects/app` and tell me what broke."
+- "Inspect the systemd unit, reproduce the failure, patch it, run the tests."
+- "Grep this monorepo and summarise where the HTTP client is constructed."
+- Multi-hour refactors in a Codex thread, executed by dsh on Linux, without
+  leaving the Codex UI.
+
+`git` stays the shared boundary: the bridge moves prompts and answers, not
+working trees.
+
+## Which half do I need?
+
+| You want | Repo |
+|---|---|
+| Codex on Windows orchestrates dsh on Linux | **this repo** (`codex-dsh-hands`) |
+| dsh on Linux orchestrates Codex on Windows | [`dsh-codex-hands`](https://github.com/kyrofs/dsh-codex-hands) |
+
+The two halves are independent and can be installed together, giving each agent
+tools on the other machine.
+
+## How it works
+
+MCP servers are stdin/stdout JSON-RPC processes; SSH turns that into a remote
+pipe, so Codex sees a local stdio server and never knows it is talking to Linux.
+
+1. Codex reads `[mcp_servers.dsh-hands]` from `%USERPROFILE%\.codex\config.toml`
+   and spawns `ssh -i <key> <user>@<host> node <remote>/server.mjs`.
+2. The bridge answers `initialize` / `tools/list` with four tools.
+3. `dsh_task` runs `dsh --profile headless --json [--session-id ...]
+   [--permission-mode ...] [--approval-policy ...] [--add-dir ...] -` in the
+   requested `cwd`, with the task written to stdin.
+4. dsh NDJSON is parsed into state: `session` → `session_id`/`cwd`, `text`,
+   `tool_call`, and `final`. `final.reason` is an object
+   (`{kind:"error",error:{...}}`), so a failed turn becomes `state: "failed"` and
+   `dsh error: ...` even though dsh exits 0.
+5. The call returns after `wait_sec` (25 s by default): either the final answer or
+   `state: "running"` plus a `job_id` for `dsh_job`.
+
+Sessions resume by `session_id`. dsh validates that the resumed session was
+recorded in the same `cwd`, so pass the identical path.
+
+## Requirements
+
+Linux (hands):
+
+- `dsh` 0.2.x on `PATH`, `ssh`, `node` ≥ 20.
+- A **working** `headless` profile with a model provider:
+  `dsh --profile headless --json "say OK"` must succeed. Without credentials the
+  bridge faithfully returns `dsh error: ... MISSING_CREDENTIAL ...`.
+- `sshd` running and reachable from Windows.
+
+Windows (orchestrator):
+
+- Windows 10/11 with the OpenSSH client (`ssh.exe`).
+- Codex (GUI or CLI) using `%USERPROFILE%\.codex\config.toml`.
+- No administrator rights needed.
+
+## Install
 
 ```bash
-# 1. Linux: поставить сервер и обёртку, проверить локально
+# 1. Linux: install the server and wrapper, then selftest against local dsh
 ./install/linux.sh
 ```
 
-Скрипт напечатает путь к обёртке и команду для Windows. Дальше:
+The script prints the wrapper path and the command for Windows. It puts the
+bridge in `~/.local/lib/codex-dsh-hands` and a launcher in `~/.local/bin`.
 
 ```powershell
-# 2. Windows: сгенерировать ключ, авторизовать его на Linux, прописать
-#    mcp_servers.dsh-hands в config.toml и проверить, что Codex его видит
+# 2. Windows: generate a key, authorise it on Linux, register the MCP server
 .\install\windows.ps1 -LinuxHost 192.168.1.10 -LinuxUser kyro
 ```
 
-`ssh` один раз спросит пароль Linux-пользователя, чтобы дописать публичный
-ключ в `~/.ssh/authorized_keys`. Если пароль недоступен — `-NoKeyCopy` и
-добавьте ключ вручную (скрипт его напечатает).
+`ssh` asks for the Linux password once to append the public key to
+`~/.ssh/authorized_keys`. If password auth is unavailable, use `-NoKeyCopy` and
+add the printed key manually.
 
-Перезапустите Codex. Проверка: инструменты `mcp__dsh-hands__dsh_probe`,
-`dsh_task`, `dsh_job`, `dsh_cancel`; в CLI — `codex mcp list`.
+The installer writes a managed block into `config.toml`:
 
-## Инструменты
+```toml
+# >>> codex-dsh-hands:managed >>>
+[mcp_servers.dsh-hands]
+command = "ssh"
+args = ["-i", "...id_ed25519_codex-dsh", "-o", "BatchMode=yes", ...,
+        "kyro@192.168.1.10", "node", "/home/kyro/.local/bin/codex-dsh-hands"]
+startup_timeout_sec = 60.0
+tool_timeout_sec = 3600.0
+# <<< codex-dsh-hands:managed <<<
+```
 
-| инструмент | что делает |
+Restart Codex, then check: `codex mcp list` shows `dsh-hands`; the tools appear
+as `mcp__dsh-hands__dsh_probe`, `dsh_task`, `dsh_job`, `dsh_cancel`.
+
+Useful flags: `-Port 2222`, `-KeyPath C:\Users\me\.ssh\my_key`,
+`-RemoteBin /usr/local/bin/codex-dsh-hands`, `-NoKeyCopy`, `-SkipCheck`.
+On Linux: `--prefix`, `--bin-dir`, `--dry-run`, `--uninstall`.
+
+## Tools
+
+| Tool | What it does |
 |---|---|
-| `dsh_probe` | версия dsh, `DSH_HOME`, node, платформа, каталог по умолчанию |
-| `dsh_task` | `dsh --profile headless --json`; `cwd` — абсолютный POSIX-путь; возвращает `answer`, `session_id`, `job_id` |
-| `dsh_job` | опрос длинной задачи по `job_id` |
-| `dsh_cancel` | SIGKILL всей группе процессов задачи |
+| `dsh_probe` | dsh version, `DSH_HOME`, Node, platform, default workspace, probe latency |
+| `dsh_task` | Run a dsh headless task; returns `answer`, `session_id`, `job_id`, `state` |
+| `dsh_job` | Poll a long run by `job_id`; same payload shape |
+| `dsh_cancel` | SIGKILL the task's process group |
 
-`dsh_task` блокируется на `wait_sec` (по умолчанию 25 с), дальше — `state:
-"running"` + `job_id`. `session_id` из ответа продолжает ту же сессию dsh
-(каталог должен совпадать: dsh сверяет `cwd` сессии).
+`dsh_task` arguments:
 
-`approval_policy: "never"` — для автономных прогонов; по умолчанию политика
-профиля (`ask`), и тогда задача может встать на аппруве, которого в headless
-некому дать. `permission_mode` — имя пресета из профиля.
+| Argument | Meaning |
+|---|---|
+| `prompt` (required) | Task text; sent over stdin |
+| `cwd` | Absolute POSIX path, e.g. `/home/kyro/project`; defaults to `DSH_HANDS_WORKSPACE` |
+| `session_id` | Continue a previous dsh session (same `cwd` required) |
+| `permission_mode` | Permission preset name configured in the headless profile |
+| `approval_policy` | `ask` (profile default) or `never` for unattended runs |
+| `add_dirs` | Extra directories dsh may access |
+| `wait_sec` | Blocking window, 0–600, default 25 |
+| `timeout_sec` | Hard kill, 10–21600, default 3600 |
 
-## Проверка без Codex
+## Job model
+
+MCP calls are synchronous, agent tasks are not. The server holds the state:
+
+- up to 4 concurrent jobs (`BRIDGE_MAX_JOBS`); more are rejected with a clear
+  message instead of being queued invisibly;
+- default hard timeout 1 hour; a cancelled job records `cancel_reason`
+  (`user`, `timeout`);
+- `dsh_cancel` kills the process group (`SIGKILL`), so no orphan `dsh` workers
+  keep burning CPU;
+- output tails keep the last 2 MB; answers are capped at 200k characters.
+
+## Approvals
+
+`approval_policy: "never"` is the honest setting for unattended runs: there is
+nobody in a headless session to answer a prompt. Without it the profile policy
+(`ask`) applies and the task can block waiting for an approval that will never
+come. `permission_mode` selects a preset from the headless profile.
+
+## Verify without Codex
 
 ```bash
-node bridge/server.mjs --selftest
+node bridge/server.mjs --selftest        # JSON: ok, dsh_version, DSH_HOME, cwd
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
   | node bridge/server.mjs
 ```
 
-## Как это устроено
+From Windows the same check runs over SSH:
+`ssh -i <key> <user>@<host> node <remote>/server.mjs --selftest`.
 
-- `bridge/core.mjs` — MCP stdio-сервер и менеджер процессов (лимит задач,
-  таймауты, `SIGKILL` группы, хвосты вывода).
-- `bridge/server.mjs` — парсит NDJSON dsh: `session`, `status`, `text`,
-  `tool_call`, `final`; `reason` приходит объектом (`{kind:"error",error:{...}}`),
-  поэтому ошибка хода превращается в `state:"failed"` и текст `dsh error: ...`
-  даже при exit code 0. Задача уходит в stdin (`dsh headless ... -`), поэтому
-  пользовательский текст не попадает в argv и не ломается на кавычках Windows.
-- `install/linux.sh` — копия в `~/.local/lib/codex-dsh-hands`, обёртка в
-  `~/.local/bin`, selftest против локального dsh.
-- `install/windows.ps1` — ключ, копия ключа на Linux, управляемый блок в
-  `config.toml` с маркерами, проверка `codex mcp list`.
+## Troubleshooting
 
-## Частые проблемы
+- `dsh error: ... MISSING_CREDENTIAL` — the headless profile has no model
+  provider configured. Not a bridge problem: fix
+  `dsh --profile headless "say OK"` first.
+- `Permission denied (publickey)` — the key is not in `authorized_keys`, or sshd
+  has `PubkeyAuthentication no`.
+- Codex does not see the server — the GUI may use a different `CODEX_HOME`;
+  check `%USERPROFILE%\.codex\config.toml` and `codex mcp list`.
+- Task hangs on an approval — pass `approval_policy: "never"` or configure a
+  no-approval preset in the headless profile.
+- `session ... was recorded in <a> not <b>` — resume with the original `cwd`;
+  dsh refuses to continue a session from another directory.
 
-- `dsh error: ... MISSING_CREDENTIAL` → в профиле `headless` не настроен
-  провайдер модели. Это не мост: сначала `dsh --profile headless "say OK"`.
-- `Permission denied (publickey)` → ключ не в `authorized_keys` или sshd
-  запрещает pubkey (`PubkeyAuthentication yes` в `/etc/ssh/sshd_config`).
-- Codex не видит сервер → GUI мог читать другой `CODEX_HOME`; проверьте
-  `%USERPROFILE%\.codex\config.toml` и `codex mcp list`.
-- Задача висит на аппруве → передайте `approval_policy: "never"` или настройте
-  пресет без аппрувов в профиле headless.
+## Security model
 
-## Удаление
+- Authentication is the SSH key only; nothing else listens on the network.
+- The bridge runs as the Linux SSH user, with that user's rights — including
+  access to the repositories and secrets on that account.
+- Traffic is protected by SSH; there is no additional token layer.
+- No files are copied; only prompts and answers cross the wire.
 
-```bash
-./install/linux.sh --uninstall          # убирает ~/.local/lib/... и обёртку
+## Layout
+
+```
+bridge/core.mjs        MCP stdio server + job runner (same shape as the other half)
+bridge/server.mjs      dsh-specific: argv, NDJSON parsing, reason normalisation, selftest
+install/linux.sh       copy to ~/.local/lib, launcher in ~/.local/bin, selftest, uninstall
+install/windows.ps1    keygen, key delivery, managed config.toml block, `codex mcp list` check
+test/mcp.mjs           MCP client over stdio against a fake dsh
+test/fixtures/dsh      fake CLI speaking `dsh --profile headless --json`
 ```
 
-На Windows удалите блок `# >>> codex-dsh-hands:managed >>>` из `config.toml`
-(или восстановите `.bak`), ключ — по желанию.
-
-## Тесты
+## Uninstall
 
 ```bash
-node test/mcp.mjs    # handshake, задача, resume, error-reason, cancel
+./install/linux.sh --uninstall        # removes ~/.local/lib/codex-dsh-hands and the launcher
 ```
+
+On Windows delete the `# >>> codex-dsh-hands:managed >>>` block from
+`config.toml` (or restore the `.bak` file); the key can stay if you still use it.
+
+## Tests
+
+```bash
+node test/mcp.mjs    # 14 checks: handshake, task, session resume, error reason, cancel
+```
+
+## Status
+
+Linux side is covered by tests and was exercised against dsh 0.2.2-rc.1 (a real
+run correctly surfaced a missing provider credential as `state: "failed"`). The
+PowerShell installer is reviewed but has not been executed on a Windows host in
+CI yet.
