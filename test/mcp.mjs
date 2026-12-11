@@ -3,6 +3,7 @@
 // walks initialize -> tools/list -> dsh_task -> resume -> cancel.
 
 import { spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -75,6 +76,11 @@ function payload(result) {
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 }
 
+async function toolError(name, args) {
+  const result = await request("tools/call", { name, arguments: args });
+  return result.isError ? result.content[0].text : "";
+}
+
 const checks = [];
 function check(name, condition, detail = "") {
   checks.push({ name, ok: Boolean(condition), detail });
@@ -112,11 +118,13 @@ try {
   );
   check("probe.ok", probe.ok === true, JSON.stringify(probe));
   check("probe.version", /fake/.test(probe.dsh_version ?? ""), probe.dsh_version);
+  const badCwd = await toolError("dsh_task", { prompt: "x", cwd: "/definitely/not/here" });
+  check("dsh_task.bad_cwd", /does not exist|must be a Windows path/.test(badCwd), badCwd);
 
   const task = payload(
     await request("tools/call", {
       name: "dsh_task",
-      arguments: { prompt: "hello", cwd: "/tmp", approval_policy: "never", wait_sec: 10 },
+      arguments: { prompt: "hello", cwd: os.tmpdir(), approval_policy: "never", wait_sec: 10 },
     }),
   );
   check("task.completed", task.state === "completed", JSON.stringify(task));
@@ -127,7 +135,7 @@ try {
   const effort = payload(
     await request("tools/call", {
       name: "dsh_task",
-      arguments: { prompt: "__args__", cwd: "/tmp", reasoning_effort: "high", wait_sec: 10 },
+      arguments: { prompt: "__args__", cwd: os.tmpdir(), reasoning_effort: "high", wait_sec: 10 },
     }),
   );
   check("effort.patch.flag", /--patch \S+/.test(effort.answer ?? ""), effort.answer);
@@ -141,7 +149,7 @@ try {
     payload(
       await request("tools/call", {
         name: "dsh_task",
-        arguments: { prompt: "x", cwd: "/tmp", reasoning_effort: "insane" },
+        arguments: { prompt: "x", cwd: os.tmpdir(), reasoning_effort: "insane" },
       }),
     );
   } catch (error) {
@@ -152,7 +160,7 @@ try {
   const resumed = payload(
     await request("tools/call", {
       name: "dsh_task",
-      arguments: { prompt: "again", cwd: "/tmp", session_id: "fake-session-1", wait_sec: 10 },
+      arguments: { prompt: "again", cwd: os.tmpdir(), session_id: "fake-session-1", wait_sec: 10 },
     }),
   );
   check("resume.answer", resumed.answer === "DSH_RESUMED:fake-session-1:again [mode=default approval=ask]", resumed.answer);
@@ -160,7 +168,7 @@ try {
   const failed = payload(
     await request("tools/call", {
       name: "dsh_task",
-      arguments: { prompt: "__fail__", cwd: "/tmp", wait_sec: 10 },
+      arguments: { prompt: "__fail__", cwd: os.tmpdir(), wait_sec: 10 },
     }),
   );
   check("error.reason", failed.answer === "dsh error: boom", JSON.stringify(failed));
@@ -169,7 +177,7 @@ try {
   const slow = payload(
     await request("tools/call", {
       name: "dsh_task",
-      arguments: { prompt: "__slow__", cwd: "/tmp", wait_sec: 0 },
+      arguments: { prompt: "__slow__", cwd: os.tmpdir(), wait_sec: 0 },
     }),
   );
   check("slow.running", slow.state === "running", JSON.stringify(slow));
@@ -185,7 +193,7 @@ try {
   // bridge maps one to the other.
   const slow2 = requestWithId("tools/call", {
     name: "dsh_task",
-    arguments: { prompt: "__slow__", cwd: "/tmp", wait_sec: 0 },
+    arguments: { prompt: "__slow__", cwd: os.tmpdir(), wait_sec: 0 },
   });
   const slow2Job = payload(await slow2.promise);
   check("slow2.running", slow2Job.state === "running", JSON.stringify(slow2Job));
@@ -200,7 +208,7 @@ try {
   const retention = [];
   for (let i = 0; i < 4; i += 1) {
     const entry = payload(
-      await request("tools/call", { name: "dsh_task", arguments: { prompt: `run-${i}`, cwd: "/tmp", wait_sec: 10 } }),
+      await request("tools/call", { name: "dsh_task", arguments: { prompt: `run-${i}`, cwd: os.tmpdir(), wait_sec: 10 } }),
     );
     retention.push(entry.job_id);
   }

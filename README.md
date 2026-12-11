@@ -289,7 +289,7 @@ On Windows delete the `# >>> codex-dsh-hands:managed >>>` block from
 ## Tests
 
 ```bash
-node test/mcp.mjs                   # 31 checks: handshake, task, resume, error reason, cancel, effort, retention
+node test/mcp.mjs                   # 32 checks: handshake, task, resume, error reason, cancel, effort, retention, cwd guard
 bash test/install-linux.sh          # 16 checks: dry-run, wrapper, handshake, reinstall, uninstall
 ```
 

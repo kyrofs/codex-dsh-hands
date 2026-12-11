@@ -70,7 +70,7 @@ function defaultWorkspace() {
 
 function probe() {
   const started = Date.now();
-  const version = spawnSync("dsh", ["--version"], { encoding: "utf8", timeout: 30_000 });
+  const version = spawnSync("dsh", ["--version"], { encoding: "utf8", timeout: 30_000, shell: process.platform === "win32" });
   return {
     ok: version.status === 0,
     dsh_version: (version.stdout || version.stderr || "").trim() || null,
@@ -112,6 +112,7 @@ function defaultSelection() {
   const dump = spawnSync("dsh", ["--profile", "headless", "--dump-config"], {
     encoding: "utf8",
     timeout: 60_000,
+    shell: process.platform === "win32",
   });
   if (dump.error || dump.status !== 0) {
     const detail = dump.error?.message ?? `exit ${dump.status}`;
@@ -219,11 +220,26 @@ function seconds(value, fallback) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+function assertCwd(cwd) {
+  // path.isAbsolute("/tmp") is true on Windows too, while a POSIX path or a
+  // missing directory makes the spawn fail with an unhelpful ENOENT.
+  if (process.platform === "win32" && !/^([A-Za-z]:[\\/]|\\\\)/.test(cwd)) {
+    throw new Error(`cwd must be a Windows path like C:\\work\\repo, got: ${cwd}`);
+  }
+  let stat;
+  try {
+    stat = fs.statSync(cwd);
+  } catch {
+    throw new Error(`cwd does not exist: ${cwd}`);
+  }
+  if (!stat.isDirectory()) throw new Error(`cwd is not a directory: ${cwd}`);
+}
+
 async function dshTask(args) {
   const prompt = String(args.prompt ?? "").trim();
   if (!prompt) throw new Error("prompt is required");
   const cwd = String(args.cwd ?? defaultWorkspace());
-  if (!path.isAbsolute(cwd)) throw new Error(`cwd must be an absolute path, got: ${cwd}`);
+  assertCwd(cwd);
   const approvalPolicy = args.approval_policy ? String(args.approval_policy) : null;
   if (approvalPolicy && !APPROVAL_POLICIES.includes(approvalPolicy)) {
     throw new Error(`approval_policy must be one of ${APPROVAL_POLICIES.join(", ")}`);
