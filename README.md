@@ -35,7 +35,7 @@ NixOS environment, and reports back through MCP. Codex decides, dsh executes.
 
 Typical uses:
 
-- "Run `nix build` in `/home/kyro/Projects/app` and tell me what broke."
+- "Run `nix build` in `/home/dev/Projects/app` and tell me what broke."
 - "Inspect the systemd unit, reproduce the failure, patch it, run the tests."
 - "Grep this monorepo and summarise where the HTTP client is constructed."
 - Multi-hour refactors in a Codex thread, executed by dsh on Linux, without
@@ -106,7 +106,7 @@ non-interactive sessions a minimal environment.
 
 ```powershell
 # 2. Windows: generate a key, authorise it on Linux, register the MCP server
-.\install\windows.ps1 -LinuxHost 192.168.1.10 -LinuxUser kyro
+.\install\windows.ps1 -LinuxHost 192.168.1.10 -LinuxUser dev
 ```
 
 `ssh` asks for the Linux password once to append the public key to
@@ -120,7 +120,7 @@ The installer writes a managed block into `config.toml`:
 [mcp_servers.dsh-hands]
 command = "ssh"
 args = ["-i", "...id_ed25519_codex-dsh", "-o", "BatchMode=yes", ...,
-        "kyro@192.168.1.10", "/home/kyro/.local/bin/codex-dsh-hands"]
+        "dev@192.168.1.10", "/home/dev/.local/bin/codex-dsh-hands"]
 startup_timeout_sec = 60.0
 tool_timeout_sec = 3600.0
 # <<< codex-dsh-hands:managed <<<
@@ -150,7 +150,7 @@ On Linux: `--prefix`, `--bin-dir`, `--dsh-home`, `--dry-run`, `--uninstall`.
 | Argument | Meaning |
 |---|---|
 | `prompt` (required) | Task text; sent over stdin |
-| `cwd` | Absolute POSIX path, e.g. `/home/kyro/project`; defaults to `DSH_HANDS_WORKSPACE` |
+| `cwd` | Absolute POSIX path, e.g. `/home/dev/project`; defaults to `DSH_HANDS_WORKSPACE` |
 | `session_id` | Continue a previous dsh session (same `cwd` required) |
 | `permission_mode` | Permission preset name configured in the headless profile |
 | `approval_policy` | `ask` (profile default) or `never` for unattended runs |

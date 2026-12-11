@@ -317,7 +317,7 @@ const tools = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Task for dsh." },
-        cwd: { type: "string", description: "Absolute working directory on Linux, e.g. /home/kyro/project. Defaults to DSH_HANDS_WORKSPACE." },
+        cwd: { type: "string", description: "Absolute working directory on Linux, e.g. /home/dev/project. Defaults to DSH_HANDS_WORKSPACE." },
         session_id: { type: "string", description: "session_id from a previous dsh_task to continue." },
         permission_mode: { type: "string", description: "dsh permission preset name as configured in the headless profile." },
         approval_policy: { type: "string", enum: APPROVAL_POLICIES, description: "ask (default profile policy) or never for unattended runs." },

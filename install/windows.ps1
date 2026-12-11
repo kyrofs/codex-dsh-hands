@@ -11,10 +11,10 @@
   missing, in which case install the OpenSSH Client optional feature).
 
 .EXAMPLE
-  .\install\windows.ps1 -LinuxHost 192.168.1.10 -LinuxUser kyro
+  .\install\windows.ps1 -LinuxHost 192.168.1.10 -LinuxUser dev
 
 .EXAMPLE
-  .\install\windows.ps1 -LinuxHost devbox.local -LinuxUser kyro -Port 2222 -NoKeyCopy
+  .\install\windows.ps1 -LinuxHost devbox.local -LinuxUser dev -Port 2222 -NoKeyCopy
 #>
 
 [CmdletBinding()]
