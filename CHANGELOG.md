@@ -29,3 +29,9 @@ All notable changes to this project are documented here. The format follows
 
 - The Windows installer no longer prefixes `.mjs` binaries with `node`, which
   broke the wrapper's PATH and `DSH_HOME` environment.
+- The `dsh` probe and model lookup go through the shell on Windows, so the
+  `dsh.cmd` shim resolves instead of failing with `ENOENT`.
+- A POSIX or missing `cwd` is rejected before spawning, where Windows would
+  otherwise fail with an opaque `ENOENT`.
+- The installer no longer passes `--` to `chmod`/`dirname`, so macOS runs with
+  the BSD tools it ships.
