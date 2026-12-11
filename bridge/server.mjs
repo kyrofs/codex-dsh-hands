@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { JobRunner, serve } from "./core.mjs";
+import { JobRunner, log, serve } from "./core.mjs";
 
 const NAME = "codex-dsh-hands";
 const VERSION = "0.1.0";
@@ -18,6 +18,49 @@ const MAX_MESSAGE = 200_000;
 const APPROVAL_POLICIES = ["ask", "never"];
 // Levels declared per model in the headless profile's llm-pi-ai route.
 const REASONING_EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+const PROBE_SCHEMA = {
+  type: "object",
+  properties: {
+    ok: { type: "boolean", description: "Whether dsh answered --version on this host." },
+    dsh_version: { type: ["string", "null"] },
+    error: { type: ["string", "null"] },
+    platform: { type: "string" },
+    arch: { type: "string" },
+    node: { type: "string" },
+    pid: { type: "integer" },
+    cwd: { type: "string" },
+    default_workspace: { type: "string" },
+    dsh_home: { type: ["string", "null"] },
+    probe_ms: { type: "integer" },
+  },
+  required: ["ok"],
+};
+
+const JOB_SCHEMA = {
+  type: "object",
+  properties: {
+    job_id: { type: "string", description: "Identifier to poll with dsh_job or stop with dsh_cancel." },
+    state: { type: "string", enum: ["running", "completed", "failed", "cancelled"] },
+    label: { type: "string" },
+    exit_code: { type: ["integer", "null"] },
+    duration_ms: { type: "integer" },
+    error: { type: ["string", "null"] },
+    cancel_reason: { type: ["string", "null"] },
+    answer: { type: "string", description: "dsh's final message for the turn." },
+    session_id: { type: "string", description: "Pass to session_id to continue the same dsh session." },
+    reasoning_effort: { type: "string", description: "Effort level this task requested, when set." },
+    reason: { type: "object", description: "Normalised final reason: {kind, message}." },
+    tool_calls: { type: "integer" },
+    last_tool: { type: "string" },
+    stderr_tail: { type: "string" },
+  },
+  required: ["job_id", "state"],
+};
+
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const RUNS_TASK = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+const CANCELS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 
 const runner = new JobRunner();
 
@@ -122,6 +165,10 @@ function dshOnLine(line, job) {
   try {
     event = JSON.parse(line);
   } catch {
+    // A non-JSON line means the NDJSON contract changed or the process printed a
+    // banner; report it instead of dropping it silently.
+    job.result.non_json_lines = (job.result.non_json_lines ?? 0) + 1;
+    if (job.result.non_json_lines <= 5) log("dsh printed a non-JSON stdout line:", line.slice(0, 200));
     return;
   }
   switch (event.type) {
@@ -242,6 +289,8 @@ const tools = [
     description:
       "Health check of the Linux side: dsh version, DSH_HOME, node version, platform, default working directory. Call before dsh_task when unsure whether the bridge is alive.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: PROBE_SCHEMA,
+    annotations: READ_ONLY,
     handler: async () => probe(),
   },
   {
@@ -268,6 +317,9 @@ const tools = [
       required: ["prompt"],
       additionalProperties: false,
     },
+    outputSchema: JOB_SCHEMA,
+    annotations: RUNS_TASK,
+    startsJob: true,
     handler: dshTask,
   },
   {
@@ -276,12 +328,14 @@ const tools = [
     inputSchema: {
       type: "object",
       properties: {
-        job_id: { type: "string" },
+        job_id: { type: "string", description: "job_id returned by dsh_task (or a previous dsh_job)." },
         wait_sec: { type: "integer", minimum: 0, maximum: 600, description: "Block up to this long. Default 25." },
       },
       required: ["job_id"],
       additionalProperties: false,
     },
+    outputSchema: JOB_SCHEMA,
+    annotations: READ_ONLY,
     handler: dshJob,
   },
   {
@@ -289,10 +343,12 @@ const tools = [
     description: "Kill a running dsh job (process group) by job_id.",
     inputSchema: {
       type: "object",
-      properties: { job_id: { type: "string" } },
+      properties: { job_id: { type: "string", description: "job_id of the running job to kill." } },
       required: ["job_id"],
       additionalProperties: false,
     },
+    outputSchema: JOB_SCHEMA,
+    annotations: CANCELS,
     handler: async (args) => dshCancel(args),
   },
 ];
@@ -302,5 +358,15 @@ if (process.argv.includes("--selftest")) {
   process.stdout.write(JSON.stringify(info, null, 2) + "\n");
   process.exit(info.ok ? 0 : 1);
 } else {
-  serve({ name: NAME, version: VERSION, tools, runner });
+  serve({
+    name: NAME,
+    version: VERSION,
+    tools,
+    runner,
+    instructions:
+      "Hands on the Linux machine where dsh runs. dsh_probe checks the bridge; dsh_task runs a dsh " +
+      "headless task there (long tasks return state=running with a job_id: poll dsh_job, stop with " +
+      "dsh_cancel, continue with session_id and the same cwd; reasoning_effort overrides the model's " +
+      "effort for one task). Paths are POSIX; the dsh side needs its own model credentials.",
+  });
 }
