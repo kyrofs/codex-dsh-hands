@@ -1,5 +1,7 @@
 # codex-dsh-hands
 
+[![ci](https://github.com/kyrofs/codex-dsh-hands/actions/workflows/ci.yml/badge.svg)](https://github.com/kyrofs/codex-dsh-hands/actions/workflows/ci.yml)
+
 **Let Codex on Windows drive `dsh` on a Linux machine, over SSH.**
 Codex gets four MCP tools and can run `dsh --profile headless` tasks in Linux
 repositories, continue the same dsh session, and kill a stuck run — while you
@@ -259,6 +261,8 @@ environment variable (`apiKeyEnv` in the profile patch). Keep it `chmod 600`.
   access to the repositories and secrets on that account.
 - Traffic is protected by SSH; there is no additional token layer.
 - No files are copied; only prompts and answers cross the wire.
+- This is a LAN tool. Keep sshd off the public internet; for remote work put
+  WireGuard, Tailscale or an SSH jump host in front of it.
 
 ## Layout
 
@@ -268,6 +272,8 @@ bridge/server.mjs      dsh-specific: argv, NDJSON parsing, reason normalisation,
 install/linux.sh       copy to ~/.local/lib, launcher in ~/.local/bin, selftest, uninstall
 install/windows.ps1    keygen, key delivery, managed config.toml block, `codex mcp list` check
 test/mcp.mjs           MCP client over stdio against a fake dsh
+test/install-linux.sh  installer smoke test in a throwaway HOME
+.github/workflows/ci.yml  Linux + macOS + Windows, Node 20 and 22
 test/fixtures/dsh      fake CLI speaking `dsh --profile headless --json`
 ```
 
@@ -283,12 +289,21 @@ On Windows delete the `# >>> codex-dsh-hands:managed >>>` block from
 ## Tests
 
 ```bash
-node test/mcp.mjs    # 14 checks: handshake, task, session resume, error reason, cancel
+node test/mcp.mjs                   # 31 checks: handshake, task, resume, error reason, cancel, effort, retention
+bash test/install-linux.sh          # 16 checks: dry-run, wrapper, handshake, reinstall, uninstall
 ```
 
 ## Status
 
 Linux side is covered by tests and was exercised against dsh 0.2.2-rc.1 (a real
 run correctly surfaced a missing provider credential as `state: "failed"`). The
-PowerShell installer is reviewed but has not been executed on a Windows host in
-CI yet.
+PowerShell installer is reviewed but has not been executed on a Windows host.
+
+CI runs the protocol and installer tests on Linux, macOS and Windows with Node
+20 and 22. The bridge declares JSON Schema output and tool hints, honours
+`notifications/cancelled`, and prunes finished jobs after 20 entries
+(`BRIDGE_MAX_FINISHED`). `mcplint -- node bridge/server.mjs` reports grade A.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
