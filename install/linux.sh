@@ -18,8 +18,8 @@ PREFIX="${HOME}/.local/lib/codex-dsh-hands"
 BIN_DIR="${HOME}/.local/bin"
 MODE="install"
 DRY_RUN=0
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
+SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
 
 usage() {
   printf 'Usage: %s [options]\n\n' "$0"
@@ -62,10 +62,10 @@ command -v node >/dev/null || die "node not found on PATH (need Node.js 20+)"
 # Non-interactive ssh sessions get a minimal PATH, so the wrapper must remember
 # where node and dsh actually live at install time.
 NODE_BIN="$(command -v node)"
-TOOL_PATH="$(dirname -- "$NODE_BIN")"
+TOOL_PATH="$(dirname "$NODE_BIN")"
 if DSH_BIN="$(command -v dsh)"; then
-  if [[ "$(dirname -- "$DSH_BIN")" != "$TOOL_PATH" ]]; then
-    TOOL_PATH="$TOOL_PATH:$(dirname -- "$DSH_BIN")"
+  if [[ "$(dirname "$DSH_BIN")" != "$TOOL_PATH" ]]; then
+    TOOL_PATH="$TOOL_PATH:$(dirname "$DSH_BIN")"
   fi
 else
   printf 'warning: dsh not on PATH; the hands will report ok=false until it is.\n' >&2
@@ -80,7 +80,7 @@ fi
 
 mkdir -p -- "$PREFIX" "$BIN_DIR"
 cp -- "$REPO_DIR"/bridge/core.mjs "$REPO_DIR"/bridge/server.mjs "$PREFIX"/
-chmod 644 -- "$PREFIX"/*.mjs
+chmod 644 "$PREFIX"/*.mjs
 
 cat >"$WRAPPER" <<EOF
 #!/usr/bin/env sh
@@ -95,7 +95,7 @@ if [ -f "\$HOME/.config/codex-dsh-hands/env" ]; then
 fi
 exec "$NODE_BIN" "$PREFIX/server.mjs" "\$@"
 EOF
-chmod 755 -- "$WRAPPER"
+chmod 755 "$WRAPPER"
 
 printf 'installed: %s\n' "$PREFIX"
 printf 'wrapper:   %s\n' "$WRAPPER"
