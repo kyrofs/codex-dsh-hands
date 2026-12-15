@@ -23,6 +23,14 @@ mkdir -p "$HOME" "$BIN_DIR"
 
 INSTALLER="$REPO/install/linux.sh"
 
+# Git Bash on Windows copies on `ln -s` unless native symlinks are enabled.
+HAS_SYMLINKS=0
+if MSYS=winsymlinks:nativestrict ln -s "$TMP" "$TMP/symlink-probe" 2>/dev/null &&
+   [[ -L "$TMP/symlink-probe" ]]; then
+  HAS_SYMLINKS=1
+fi
+rm -rf -- "$TMP/symlink-probe"
+
 # 1. dry-run changes nothing
 expect "dry-run exit 0" bash -c "'$INSTALLER' --prefix '$PREFIX' --bin-dir '$BIN_DIR' --dry-run >/dev/null"
 expect "dry-run created no prefix" bash -c "! test -d '$PREFIX'"
@@ -78,10 +86,14 @@ expect "BSD-style uninstall removes it" bash -c "PATH='$FAKEBIN':\$PATH '$INSTAL
 expect "foreign install data survives" test -f "$FOREIGN_INSTALL/notes.txt"
 expect "install refuses /tmp itself" bash -c "! '$INSTALLER' --prefix '/tmp' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
 # Uninstall of a symlink with a trailing slash must refuse, never follow it.
-LINK_PREFIX="$TMP/link-prefix"
-ln -s "$PREFIX" "$LINK_PREFIX"
-expect "uninstall through a symlink refuses" bash -c "! '$INSTALLER' --uninstall --prefix '$LINK_PREFIX/' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
-expect "symlinked install directory survives" test -f "$PREFIX/server.mjs"
+if [[ "$HAS_SYMLINKS" -eq 1 ]]; then
+  LINK_PREFIX="$TMP/link-prefix"
+  MSYS=winsymlinks:nativestrict ln -s "$PREFIX" "$LINK_PREFIX"
+  expect "uninstall through a symlink refuses" bash -c "! '$INSTALLER' --uninstall --prefix '$LINK_PREFIX/' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
+  expect "symlinked install directory survives" test -f "$PREFIX/server.mjs"
+else
+  printf 'skip symlink uninstall checks (symlinks unavailable)\n'
+fi
 
 expect "uninstall refuses HOME" bash -c "! '$INSTALLER' --prefix '$HOME' --bin-dir '$BIN_DIR' --uninstall >/dev/null 2>&1"
 FOREIGN="$TMP/foreign-server"
@@ -98,11 +110,15 @@ expect "install accepts a trailing slash" bash -c "'$INSTALLER' --prefix '$CANON
 expect "trailing-slash install wrote the launcher" test -x "$WRAPPER"
 expect "uninstall by canonical path removes the launcher" bash -c "'$INSTALLER' --prefix '$CANON' --bin-dir '$BIN_DIR' --uninstall >/dev/null && ! test -e '$WRAPPER'"
 SYM="$TMP/sym-install"
-mkdir -p "$TMP/sym-real"
-ln -s "$TMP/sym-real" "$SYM"
-expect "install through a symlink works" bash -c "'$INSTALLER' --prefix '$SYM' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
-expect "symlink install wrote the launcher" test -x "$WRAPPER"
-expect "uninstall by real path removes the launcher" bash -c "'$INSTALLER' --prefix '$TMP/sym-real' --bin-dir '$BIN_DIR' --uninstall >/dev/null && ! test -e '$WRAPPER'"
+if [[ "$HAS_SYMLINKS" -eq 1 ]]; then
+  mkdir -p "$TMP/sym-real"
+  MSYS=winsymlinks:nativestrict ln -s "$TMP/sym-real" "$SYM"
+  expect "install through a symlink works" bash -c "'$INSTALLER' --prefix '$SYM' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
+  expect "symlink install wrote the launcher" test -x "$WRAPPER"
+  expect "uninstall by real path removes the launcher" bash -c "'$INSTALLER' --prefix '$TMP/sym-real' --bin-dir '$BIN_DIR' --uninstall >/dev/null && ! test -e '$WRAPPER'"
+else
+  printf 'skip symlink install checks (symlinks unavailable)\n'
+fi
 expect "install refuses / " bash -c "! '$INSTALLER' --prefix / --bin-dir '$BIN_DIR' >/dev/null 2>&1"
 expect "install refuses home" bash -c "! '$INSTALLER' --prefix '$HOME' --bin-dir '$BIN_DIR' >/dev/null 2>&1"
 
